@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ChatBot from "./components/ChatBot.jsx";
 import AdminPanel from "./components/AdminPanel.jsx";
 import * as Icon from "./components/Icons.jsx";
 import { prefersReduced, useInView } from "./motion.js";
+import { ENTRIES } from "../../lib/entries.js";
 
 const openChat = () => window.dispatchEvent(new Event("nimbus:open"));
 
@@ -13,77 +14,40 @@ const STEPS = [
 ];
 
 const FEATURES = [
-  { i: Icon.Shield, t: "Grounded answers", d: "The prompt restricts the model to your facts, so it does not invent prices or policies.", wide: true },
+  { i: Icon.Shield, t: "Grounded answers", d: "The prompt restricts the model to your facts, so it does not invent prices or policies." },
   { i: Icon.Mail, t: "Lead capture", d: "Detects emails mid-chat and offers a form when a person is needed." },
   { i: Icon.Database, t: "Every chat stored", d: "Conversations and leads are saved to Supabase, or kept in memory for local runs." },
-  { i: Icon.Plug, t: "Bring your own model", d: "Any OpenAI-compatible endpoint. Change provider and model with environment variables only.", wide: true },
+  { i: Icon.Plug, t: "Bring your own model", d: "Any OpenAI-compatible endpoint. Change provider and model with environment variables only." },
   { i: Icon.Window, t: "Three sizes", d: "Corner bubble, side panel, or full screen, with keyboard and screen reader support." },
   { i: Icon.Layers, t: "Plain stack", d: "React, Node and Postgres. Nothing exotic to host or maintain." },
 ];
 
-// Script for the hero card: [stage to show, ms to wait before showing it]. The last step resets the card.
-const PV_STEPS = [[1, 900], [2, 1000], [3, 1400], [4, 1200], [5, 900], [6, 1400], [7, 700], [0, 4200]];
+const WIDGET_SIZES = ["Bubble", "Panel", "Full screen"];
+const SNIPPET = `<script src="https://nimbus-ai-chatbot.vercel.app/embed.js" async></script>`;
+const CHIP_IDS = ["plan-pro", "trial", "refunds"];
+const CHIPS = CHIP_IDS.map((id) => ENTRIES.find((e) => e.id === id)?.question).filter(Boolean);
+const TILES = [
+  { n: ENTRIES.length, l: "knowledge entries", d: "Every answer comes from one of them.", c: "ember" },
+  { n: WIDGET_SIZES.length, l: "widget sizes", d: WIDGET_SIZES.join(", ").toLowerCase() + ".", c: "night" },
+  { n: (SNIPPET.match(/<script/g) || []).length, l: "script tag to install", d: "Paste it before the closing body tag.", c: "sky" },
+];
 
-function Preview() {
-  const reduced = prefersReduced();
-  const [stage, setStage] = useState(reduced ? 7 : 0);
-  const [k, setK] = useState(0);
-  const [visible, setVisible] = useState(true);
-
-  useEffect(() => {
-    const onVis = () => setVisible(!document.hidden);
-    onVis();
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
-
-  useEffect(() => {
-    if (reduced || !visible) return;
-    const [next, ms] = PV_STEPS[k % PV_STEPS.length];
-    const t = setTimeout(() => {
-      setStage(next);
-      setK(k + 1);
-    }, ms);
-    return () => clearTimeout(t);
-  }, [k, visible, reduced]);
-
-  // stage: 1 user, 2 typing, 3 reply, 4 user, 5 typing, 6 reply, 7 chips
-  const on = (n) => (stage >= n ? " on" : "");
-  return (
-    <figure className="preview" aria-label="Illustration of a conversation with the assistant">
-      <div className="pv-head">
-        <Icon.Logo size={32} />
-        <div>
-          <b>Nimbus Support</b>
-          <span><i aria-hidden="true" /> AI assistant</span>
-        </div>
-      </div>
-      <div className={`pv-body${stage === 0 ? " reset" : ""}`}>
-        <div className={`pv-slot u${on(1)}`}><p className="pv-u">How much is Pro for a team of 8?</p></div>
-        <div className="pv-slot a">
-          <span className={`pv-typing${stage === 2 ? " on" : ""}`} aria-hidden="true"><b /><b /><b /></span>
-          <p className={`pv-a${on(3)}`}>Pro is $12 per user per month, or $10 billed yearly. For 8 people that is $96 monthly, or $80 on the yearly plan.</p>
-          <span className={`pv-src${on(3)}`}>Source: Plans · How much is the Pro plan? <b>100% match</b></span>
-        </div>
-        <div className={`pv-slot u${on(4)}`}><p className="pv-u">Can I try it first?</p></div>
-        <div className="pv-slot a">
-          <span className={`pv-typing${stage === 5 ? " on" : ""}`} aria-hidden="true"><b /><b /><b /></span>
-          <p className={`pv-a${on(6)}`}>Yes, 14 days of Pro, no credit card needed.</p>
-          <span className={`pv-src${on(6)}`}>Source: Plans · Is there a free trial? <b>100% match</b></span>
-        </div>
-        <div className={`pv-chips${on(7)}`}><span style={{ "--i": 0 }}>Which integrations?</span><span style={{ "--i": 1 }}>Refund policy</span></div>
-      </div>
-      <div className="pv-kb" aria-hidden="true">
-        <span className="pv-kb-h">Knowledge · 13 entries</span>
-        <p className={`pv-kb-i${on(3)}`}>Plans · How much is the Pro plan?</p>
-        <p className={`pv-kb-i${on(6)}`}>Plans · Is there a free trial?</p>
-      </div>
-      <figcaption>Illustration, sample business facts</figcaption>
-    </figure>
-  );
+const askHero = (text) => window.dispatchEvent(new CustomEvent("nimbus:ask", { detail: text }));
+function tryHero() {
+  const el = document.getElementById("hero-chat");
+  el?.scrollIntoView({ behavior: prefersReduced() ? "auto" : "smooth", block: "center" });
+  setTimeout(() => el?.querySelector(".cb-text")?.focus({ preventScroll: true }), 350);
 }
 
-function Landing() {
+function Landing({ heroSeen }) {
+  const heroRef = useRef(null);
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || !("IntersectionObserver" in window)) return undefined;
+    const io = new IntersectionObserver(([e]) => heroSeen(e.isIntersecting), { threshold: 0.05 });
+    io.observe(el);
+    return () => { io.disconnect(); heroSeen(false); };
+  }, [heroSeen]);
   const [stepsRef, stepsIn] = useInView(0.2);
   const [bentoRef, bentoIn] = useInView(0.15);
   const [sizesRef, sizesIn] = useInView(0.4);
@@ -98,16 +62,36 @@ function Landing() {
               Nimbus is an embeddable AI chat assistant. It handles the routine questions, collects the
               leads, and stores every conversation, with a widget that stays out of the way until it is needed.
             </p>
+            <div className="hero-chips" role="group" aria-label="Ask a sample question">
+              <span className="hero-chips-h">Tap to ask</span>
+              {CHIPS.map((q) => (
+                <button key={q} type="button" className="hero-chip" onClick={() => askHero(q)}>{q}</button>
+              ))}
+            </div>
             <div className="cta-row">
-              <button className="btn primary" onClick={openChat}>
-                <Icon.Chat width={18} height={18} /> Try the assistant
+              <button className="btn primary lg" onClick={tryHero}>
+                <Icon.Chat width={20} height={20} /> Try the assistant
               </button>
               <a className="btn ghost" href="#how">How it works</a>
             </div>
             <p className="stack-note">React, Node, Supabase, any OpenAI-compatible model.</p>
           </div>
-          <Preview />
+          <div id="hero-chat" className="hero-chat" ref={heroRef}>
+            <ChatBot inline />
+          </div>
         </div>
+      </section>
+
+      <section className="proof" aria-label="By the numbers">
+        <ul className="wrap proof-grid">
+          {TILES.map((t) => (
+            <li key={t.l} className={`tile ${t.c}`}>
+              <b>{t.n}</b>
+              <span>{t.l}</span>
+              <p>{t.d}</p>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="section" id="how" aria-labelledby="how-h">
@@ -173,7 +157,7 @@ function Landing() {
           </div>
           <div className="install-code">
             <div className="install-code-top">index.html</div>
-            <pre><code>{`<script src="https://nimbus-ai-chatbot.vercel.app/embed.js" async></script>`}</code></pre>
+            <pre><code>{SNIPPET}</code></pre>
           </div>
         </div>
       </section>
@@ -230,6 +214,8 @@ function EmbedChat() {
 
 export default function App() {
   const embed = new URLSearchParams(location.search).has("embed");
+  const [heroOn, setHeroOn] = useState(false);
+  const heroSeen = useCallback((v) => setHeroOn(v), []);
   const [view, setView] = useState(() => (location.hash === "#admin" ? "admin" : "site"));
 
   useEffect(() => {
@@ -267,13 +253,13 @@ export default function App() {
               className={`admin-toggle ${view === "admin" ? "on" : ""}`}
               onClick={() => go(view === "admin" ? "site" : "admin")}
             >
-              {view === "admin" ? "Back to site" : "Admin view"}
+              {view === "admin" ? "Back to site" : "See the owner's view"}
             </button>
           </nav>
         </div>
       </header>
 
-      {view === "admin" ? <AdminPanel /> : <Landing />}
+      {view === "admin" ? <AdminPanel /> : <Landing heroSeen={heroSeen} />}
 
       <footer className="foot">
         <div className="wrap">
@@ -281,7 +267,7 @@ export default function App() {
         </div>
       </footer>
 
-      <ChatBot />
+      <ChatBot hideFab={view === "site" && heroOn} />
     </div>
   );
 }

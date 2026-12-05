@@ -37,8 +37,8 @@ function formatSize(bytes) {
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea, a[href], [tabindex]:not([tabindex="-1"])';
 
-export default function ChatBot() {
-  const [open, setOpen] = useState(false);
+export default function ChatBot({ inline = false, hideFab = false }) {
+  const [open, setOpen] = useState(inline);
   const [maximized, setMaximized] = useState(false);
   const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState("");
@@ -60,13 +60,24 @@ export default function ChatBot() {
 
   // Let any button on the page open the widget without prop drilling.
   useEffect(() => {
+    if (inline) return undefined;
     const openIt = () => setOpen(true);
     window.addEventListener("nimbus:open", openIt);
     return () => window.removeEventListener("nimbus:open", openIt);
-  }, []);
+  }, [inline]);
+
+  // Hero question chips live outside the chat and ask through this event.
+  const sendRef = useRef(null);
+  useEffect(() => {
+    if (!inline) return undefined;
+    const onAsk = (e) => sendRef.current?.(e.detail);
+    window.addEventListener("nimbus:ask", onAsk);
+    return () => window.removeEventListener("nimbus:ask", onAsk);
+  }, [inline]);
 
   // Focus management: into the panel on open, back to the bubble on close.
   useEffect(() => {
+    if (inline) return undefined;
     if (open) {
       wasOpen.current = true;
       const t = setTimeout(() => inputRef.current?.focus(), 30);
@@ -76,12 +87,13 @@ export default function ChatBot() {
       wasOpen.current = false;
       fabRef.current?.focus();
     }
-  }, [open]);
+  }, [open, inline]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (inline && messages.length <= 1) return;
     el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
   }, [messages, sending, open, maximized, lead.state]);
 
@@ -93,17 +105,21 @@ export default function ChatBot() {
   const last = messages[messages.length - 1];
   const lastIsAssistant = last?.role === "assistant";
   const failed = Boolean(last?.error);
-  const showSuggestions = lastIsAssistant && !sending && !failed && messages.length <= 2;
+  const showSuggestions = !inline && lastIsAssistant && !sending && !failed && messages.length <= 2;
 
   const request = useCallback(
     async (text) => {
       setSending(true);
       try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 25000);
         const res = await fetch("/api/chat", {
+          signal: ctl.signal,
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: text, conversationId, extra: readSessionKnowledge() }),
         });
+        clearTimeout(timer);
         const data = await res.json().catch(() => ({}));
         if (data.conversationId) setConversationId(data.conversationId);
         if (!res.ok || !data.reply) throw new Error("bad response");
@@ -123,7 +139,7 @@ export default function ChatBot() {
             id: nextId(),
             role: "assistant",
             error: true,
-            content: "I could not send that. Check your connection and try again.",
+            content: "Sorry, I could not get an answer just now. Please try again in a moment, or leave your email and the team will reply.",
           },
         ]);
         setAnnounce("Message failed to send.");
@@ -145,6 +161,7 @@ export default function ChatBot() {
     setMessages((m) => [...m, { id: nextId(), role: "user", content: clean, file: attachment }]);
     request(clean);
   }
+  sendRef.current = sendText;
 
   function retry() {
     if (sending || !lastSent.current) return;
@@ -195,7 +212,7 @@ export default function ChatBot() {
     if (e.key === "Escape") {
       e.stopPropagation();
       if (showEmoji) setShowEmoji(false);
-      else setOpen(false);
+      else if (!inline) setOpen(false);
       return;
     }
     // Full screen behaves like a modal dialog: keep Tab inside it.
@@ -215,6 +232,7 @@ export default function ChatBot() {
   }
 
   if (!open) {
+    if (hideFab) return null;
     return (
       <button
         ref={fabRef}
@@ -231,12 +249,12 @@ export default function ChatBot() {
 
   return (
     <>
-      {maximized && <div className="cb-backdrop" onClick={() => setMaximized(false)} />}
+      {maximized && !inline && <div className="cb-backdrop" onClick={() => setMaximized(false)} />}
       <div
         ref={panelRef}
-        className={`cb-panel ${maximized ? "full" : "widget"}`}
-        role="dialog"
-        aria-modal={maximized ? "true" : undefined}
+        className={`cb-panel ${inline ? "inline" : maximized ? "full" : "widget"}`}
+        role={inline ? "region" : "dialog"}
+        aria-modal={maximized && !inline ? "true" : undefined}
         aria-label="Nimbus support chat"
         onKeyDown={onPanelKeyDown}
       >
@@ -252,6 +270,8 @@ export default function ChatBot() {
             <button className="cb-icon-btn" title="Restart chat" onClick={resetChat} aria-label="Restart chat">
               <Icon.Restart />
             </button>
+            {!inline && (
+              <>
             <button
               className="cb-icon-btn cb-hide-sm"
               title={maximized ? "Restore to corner" : "Full screen"}
@@ -263,6 +283,8 @@ export default function ChatBot() {
             <button className="cb-icon-btn" title="Close (Esc)" onClick={() => setOpen(false)} aria-label="Close chat">
               <Icon.Minus />
             </button>
+              </>
+            )}
           </div>
         </header>
 
